@@ -3,6 +3,15 @@
 Supervisor 按 `## 版本号` 分节解析这个文件，加载项的更新弹窗会显示对应版本的内容。
 发版时在这里加一节，版本号与 `config.yaml` 的 `version` 保持一致。
 
+## 0.17.1
+
+### 修复
+
+- **「在 HA 中打开」不再跳出 App**：面板跑在 HA 的 ingress iframe 里，原来用
+  `window.open(url, "_blank")` 会打开外部浏览器，在 HA App 里表现为「离开了 App」。
+  ingress 与 HA 同源，改成导航顶层窗口（`window.top.location.assign`），
+  App 内会当作应用内路由，直接停在 App 里打开设备页。
+
 ## 0.17.0
 
 ### 新增
@@ -10,7 +19,7 @@ Supervisor 按 `## 版本号` 分节解析这个文件，加载项的更新弹�
 - **设备详情页「在 HA 中打开」**：设备自己发的 MQTT discovery 带标识符
   `("mqtt", "switchyard_<id>")`，插件据此反查 HA 设备注册表 id，详情页直接给一个
   跳到 `/config/devices/device/<id>` 的按钮。查到才显示，设备还没在 HA 注册时按钮隐藏。
-  点击走**应用内导航**（导航顶层窗口），不会跳出 HA App 到外部浏览器。
+
 
 ### 变更
 
