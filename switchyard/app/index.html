@@ -1360,7 +1360,15 @@ $("btn-back").onclick = () => {
 };
 $("d-ha").onclick = () => {
   const url = $("d-ha").dataset.url;
-  if (url) window.open(url, "_blank", "noopener");
+  if (!url) return;
+  /* 面板跑在 HA 的 ingress iframe 里，window.open 会跳出 App 到外部浏览器。
+     这里改导航顶层窗口：ingress 与 HA 同源，可以直接跳，
+     HA App 内会把它当作应用内路由，留在 App 里。 */
+  try {
+    (window.top || window).location.assign(url);
+  } catch (e) {
+    window.location.assign(url);
+  }
 };
 $("d-reboot").onclick = () => sendCmd({ cmd: "reboot" });
 $("d-set-bright").onclick = () => sendCmd({ cmd: "set", key: "brightness", value: Number($("d-bright").value) });
