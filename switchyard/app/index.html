@@ -207,6 +207,7 @@
     <div class="panel">
       <strong style="font-size:14px">操作</strong>
       <div class="actions">
+        <button id="d-ha" class="hidden">在 HA 中打开</button>
         <button id="d-layout">编辑本设备布局</button>
         <button id="d-forget" class="danger">删除设备</button>
         <button id="d-reboot">重启设备</button>
@@ -625,6 +626,32 @@ function renderDevices() {
   });
 }
 
+/* 设备如果已经在 HA 里注册（设备自己发的 MQTT discovery），
+   详情页就给一个直达 HA 设备页的按钮。查不到就隐藏，不占位。 */
+const haLinkCache = {};
+async function loadHaDeviceLink(id) {
+  const btn = $("d-ha");
+  if (!btn) return;
+  if (!id) { btn.classList.add("hidden"); return; }
+  if (Object.prototype.hasOwnProperty.call(haLinkCache, id)) {
+    const url = haLinkCache[id];
+    btn.dataset.url = url || "";
+    btn.classList.toggle("hidden", !url);
+    return;
+  }
+  try {
+    const resp = await fetch("api/devices/" + encodeURIComponent(id) + "/ha_device");
+    const data = await resp.json();
+    const url = data && data.ok && data.url ? data.url : "";
+    haLinkCache[id] = url;
+    if (id !== currentDevice) return;   /* 已经切到别的设备，别覆盖 */
+    btn.dataset.url = url;
+    btn.classList.toggle("hidden", !url);
+  } catch (e) {
+    btn.classList.add("hidden");
+  }
+}
+
 function renderDetail() {
   // 详情页是复用的，先清掉上一台设备残留的提示/待确认状态
   if ($("d-action-status")) $("d-action-status").textContent = "";
@@ -692,6 +719,7 @@ function renderDetail() {
     kv.appendChild(vd);
   });
   renderUpdateState();
+  loadHaDeviceLink(d.id);
   currentCaps = d.caps || [];
   const has = (c) => currentCaps.indexOf(c) >= 0;
   $("d-reboot").classList.toggle("hidden", !has("reboot"));
@@ -1329,6 +1357,10 @@ $("btn-cfg-read").onclick = async () => {
 $("btn-back").onclick = () => {
   if ($("d-action-status")) $("d-action-status").textContent = "";
   location.hash = "#/";
+};
+$("d-ha").onclick = () => {
+  const url = $("d-ha").dataset.url;
+  if (url) window.open(url, "_blank", "noopener");
 };
 $("d-reboot").onclick = () => sendCmd({ cmd: "reboot" });
 $("d-set-bright").onclick = () => sendCmd({ cmd: "set", key: "brightness", value: Number($("d-bright").value) });

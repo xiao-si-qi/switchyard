@@ -68,18 +68,10 @@ def fw_paths(device_id):
     return folder, os.path.join(folder, "firmware.bin"), os.path.join(folder, "firmware.json")
 
 SLUG = "switchyard"
-# 与 config.yaml 的 version 保持一致（作为最后兜底，避免界面显示 v?）
-FALLBACK_VERSION = "0.16.2"
-REPO = "xiao-si-qi/switchyard"
-# raw.githubusercontent.com 有 CDN 缓存（会返回旧版本号），改用 GitHub API
-CONFIG_URL = "https://api.github.com/repos/%s/contents/switchyard/config.yaml?ref=main" % REPO
-SELF_VERSION_CACHE = {"at": 0, "latest": "", "error": ""}
-
-
-VERSION_SOURCE = {"current": "?", "source": "unknown", "error": ""}
 
 
 def _version_from_yaml(path):
+    """从 config.yaml 里读 version 字段；读不到返回空串。"""
     try:
         with open(path, "r", encoding="utf-8") as fh:
             for line in fh:
@@ -88,6 +80,23 @@ def _version_from_yaml(path):
     except OSError:
         pass
     return ""
+
+
+# 版本号只在 config.yaml 里维护（镜像内的副本由 Dockerfile 拷成 /app/addon_config.yaml）。
+# 这里不再写死常量，避免"改了一处忘了另一处"——历史上就出过头部一直显示 v? 的问题。
+FALLBACK_VERSION = (
+    _version_from_yaml("/app/addon_config.yaml")
+    or _version_from_yaml(os.path.join(APP_DIR, "..", "config.yaml"))
+    or _version_from_yaml(os.path.join(APP_DIR, "addon_config.yaml"))
+    or "dev"
+)
+REPO = "xiao-si-qi/switchyard"
+# raw.githubusercontent.com 有 CDN 缓存（会返回旧版本号），改用 GitHub API
+CONFIG_URL = "https://api.github.com/repos/%s/contents/switchyard/config.yaml?ref=main" % REPO
+SELF_VERSION_CACHE = {"at": 0, "latest": "", "error": ""}
+
+
+VERSION_SOURCE = {"current": "?", "source": "unknown", "error": ""}
 
 
 def addon_version():
@@ -278,6 +287,48 @@ def ha_states():
         return json.load(resp)
 
 
+def ha_template(template):
+    """渲染一段 HA 模板（走 Supervisor 代理的 Core API）。"""
+    if not TOKEN:
+        raise RuntimeError("SUPERVISOR_TOKEN is not set (run inside the Supervisor)")
+    body = json.dumps({"template": template}).encode("utf-8")
+    req = urllib.request.Request(
+        CORE_API + "/template",
+        data=body,
+        method="POST",
+        headers={"Authorization": "Bearer " + TOKEN, "Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        return resp.read().decode("utf-8").strip()
+
+
+# device_id -> (时间戳, HA 设备注册表 id 或空串)，60 秒内不重复查
+HA_DEVICE_CACHE = {}
+HA_DEVICE_TTL = 60
+
+
+def ha_device_id_for(device_id):
+    """把 Switchyard 的设备 id 换成 HA 设备注册表里的 device_id。
+
+    设备自己发布 MQTT discovery，标识符固定写成 ("mqtt", "switchyard_<id>")，
+    所以按标识符反查即可，不依赖实体命名。
+    """
+    ident = "switchyard_" + device_id
+    template = (
+        '{% for e in integration_entities("mqtt") %}'
+        '{% set d = device_id(e) %}'
+        '{% if d and ("mqtt", "' + ident + '") in device_attr(d, "identifiers") %}'
+        '{{ d }}{% break %}'
+        '{% endif %}'
+        '{% endfor %}'
+    )
+    return ha_template(template)
+
+
+def ha_device_url(ha_id):
+    return "/config/devices/device/" + ha_id if ha_id else ""
+
+
 def validate_layout(data):
     if not isinstance(data, dict):
         return "body must be a JSON object"
@@ -387,6 +438,24 @@ def api_entities():
 @app.get("/api/devices")
 def api_devices():
     return jsonify({"ok": True, "mqtt": mqtt_status(), "devices": STORE.snapshot()})
+
+
+@app.get("/api/devices/<device_id>/ha_device")
+def api_device_ha_device(device_id):
+    """返回该设备在 HA 里的详情页地址（找不到时 url 为空）。"""
+    err = bad_id(device_id)
+    if err:
+        return err
+    now = time.time()
+    cached = HA_DEVICE_CACHE.get(device_id)
+    if cached and now - cached[0] < HA_DEVICE_TTL:
+        return jsonify({"ok": True, "device_id": cached[1], "url": ha_device_url(cached[1])})
+    try:
+        ha_id = ha_device_id_for(device_id)
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"ok": False, "error": str(exc)}), 502
+    HA_DEVICE_CACHE[device_id] = (now, ha_id)
+    return jsonify({"ok": True, "device_id": ha_id, "url": ha_device_url(ha_id)})
 
 
 @app.get("/api/devices/<device_id>/layout")
