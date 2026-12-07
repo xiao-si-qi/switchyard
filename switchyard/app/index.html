@@ -1590,15 +1590,21 @@ async function loadDeviceFirmware(deviceId) {
 
 $("d-fw-upload").onclick = async () => {
   /* 选文件 + 填版本号 + 点「固件下发」= 上传到 www 并立刻通知设备 OTA。
-     进度和结果写在操作区的状态行，OTA 面板只保留必要的输入控件。 */
+     提示写在 OTA 面板自己的状态行（「已上传」那一行），不跑到「操作」区去。 */
   if (!currentDevice) return;
   const input = $("d-fw-file");
   const version = $("d-fw-version").value.trim();
-  const st = $("d-action-status");
+  const line = $("d-fw-uploaded");
+  let revertTimer = null;
   const say = (text, kind) => {
-    if (!st) return;
-    st.textContent = text;
-    st.className = "status" + (kind ? " " + kind : "");
+    if (!line) return;
+    if (revertTimer) { clearTimeout(revertTimer); revertTimer = null; }
+    line.textContent = text;
+    line.className = "status" + (kind ? " " + kind : "");
+    if (kind === "err") {
+      // 错误提示看几秒就还原成"已上传"信息，避免一直占着这行
+      revertTimer = setTimeout(() => { renderUpdateState(); }, 4000);
+    }
   };
   if (!input.files || !input.files.length) { say("先选一个 .bin 文件", "err"); return; }
   if (!version) { say("填一个版本号，例如 0.2.0", "err"); return; }
