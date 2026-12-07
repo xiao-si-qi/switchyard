@@ -174,8 +174,10 @@ MIT，见 [../LICENSE](../LICENSE)。
 
 ## 开发提示
 
-- 改版本号时，`switchyard/config.yaml` 的 `version:` 和 `app/main.py` 里的
-  `FALLBACK_VERSION` 要一起改（后者是 Supervisor 和文件都读不到时的兜底，
-  避免顶栏显示 `v?`）。
+- **版本号只改一个地方**：`switchyard/config.yaml` 的 `version:`。`app/main.py` 的
+  兜底值改为读镜像内的 `addon_config.yaml`（Dockerfile 从 `config.yaml` 拷入），
+  不再需要手动同步。
+- 发版时同时在 `switchyard/CHANGELOG.md` 里加一节 `## <版本号>`：Supervisor 按这个
+  文件解析加载项的更新说明，没写的话更新弹窗会显示 “No changelog found”。
 - 空格键/Shift 之类的小技巧：顶栏「检查更新」普通点击 = 查最新版本；
   **按住 Shift 点击** = 让 Supervisor 重新拉取加载项仓库（刷新商店缓存）。
