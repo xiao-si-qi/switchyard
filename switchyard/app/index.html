@@ -468,7 +468,8 @@ $("btn-refresh").onclick = () => {
 };
 
 function fmtAge(ts) {
-  if (!ts) return "-";
+  /* 0 = 从没收到过实时上报（只有 retained 历史或压根没上过线） */
+  if (!ts) return "从未上报";
   const s = Math.max(0, Math.floor(Date.now() / 1000 - ts));
   if (s < 60) return s + " 秒前";
   if (s < 3600) return Math.floor(s / 60) + " 分钟前";

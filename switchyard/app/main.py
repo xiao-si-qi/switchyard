@@ -912,13 +912,16 @@ STORE = mqtt_bridge.DeviceStore(
 MQTT = None
 
 
-def on_mqtt_message(topic, payload):
+def on_mqtt_message(topic, payload, retained=False):
     """只做一件事：喂给设备台账。
 
     HA 实体由设备自己发布 discovery（见 discovery.py 顶部说明），
     插件不在实体注册的数据路径上——它挂了也不会影响 HA。
+
+    ``retained`` 是 broker 重放历史消息的标志：这类消息只更新缓存的状态，
+    不刷新"最后上报"时间，否则从没上线的设备也会显示成刚刚上报过。
     """
-    STORE.on_message(topic, payload)
+    STORE.on_message(topic, payload, retained)
 
 
 def send_device_cmd(device_id, cmd):

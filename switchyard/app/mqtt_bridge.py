@@ -220,11 +220,15 @@ class MqttClient:
             packet_id = struct.unpack("!H", rest[:2])[0]
             rest = rest[2:]
         payload = rest.decode("utf-8", "replace")
+        # bit0 是 retain 标志：订阅时 broker 会重放历史上最后一条 retained，
+        # 那不是"设备刚刚上报"，调用方需要能区分开（否则重启后所有设备的
+        # "最后上报"都会变成刚刚）。
+        retained = bool(hdr_byte & 0x01)
         self.messages += 1
         self.last_message_at = time.time()
         if self._on_message:
             try:
-                self._on_message(topic, payload)
+                self._on_message(topic, payload, retained)
             except Exception as exc:  # noqa: BLE001
                 self.last_error = "handler: %s" % exc
 
@@ -315,7 +319,7 @@ class DeviceStore:
         except Exception as exc:  # noqa: BLE001
             print("devices: save failed: %s" % exc, flush=True)
 
-    def on_message(self, topic, payload):
+    def on_message(self, topic, payload, retained=False):
         # 空 payload = 某条 retained 被清除（我们自己清理时就会发空的），
         # 不能当成设备上报，否则删掉的设备会立刻复活
         if not payload:
@@ -359,7 +363,11 @@ class DeviceStore:
                     dev["event"] = json.loads(payload)
                 except json.JSONDecodeError:
                     dev["event"] = {"raw": payload}
-            dev["last_seen"] = int(time.time())
+            # retained 消息只在订阅/重连时重放一次，代表"历史状态"而非"刚刚上报"：
+            # 刷新 last_seen 会让从没上过线的设备显示成"刚刚上报"，也让离线设备伪装在线。
+            # 实时 PUBLISH 才更新时间戳。
+            if not retained:
+                dev["last_seen"] = int(time.time())
             self._save()
 
     def _caps(self, dev):
