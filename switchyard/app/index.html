@@ -1361,15 +1361,34 @@ $("btn-back").onclick = () => {
 $("d-ha").onclick = () => {
   const url = $("d-ha").dataset.url;
   if (!url) return;
-  /* 面板跑在 HA 的 ingress iframe 里，window.open 会跳出 App 到外部浏览器。
-     这里改导航顶层窗口：ingress 与 HA 同源，可以直接跳，
-     HA App 内会把它当作应用内路由，留在 App 里。 */
-  try {
-    (window.top || window).location.assign(url);
-  } catch (e) {
-    window.location.assign(url);
-  }
+  openInHomeAssistant(url);
 };
+
+/* 打开 HA 内页。面板跑在 ingress iframe 里，三种环境行为不同：
+   1) HA 官方 App：用深链 homeassistant://navigate/…，App 会在自己内部路由，
+      不会拉起外部浏览器（window.open 和顶层跳转在 App 里都会跳出）；
+   2) 桌面/手机浏览器：ingress 与 HA 同源，导航顶层窗口即可；
+   3) 深链没生效（老版本 App）：800ms 后页面还可见就退回顶层跳转。 */
+function openInHomeAssistant(path) {
+  const ua = navigator.userAgent || "";
+  const inApp = /Home Assistant|HomeAssistant/i.test(ua);
+  if (inApp) {
+    const deep = "homeassistant://navigate" + path;
+    let left = false;
+    const onHide = () => { if (document.visibilityState === "hidden") left = true; };
+    document.addEventListener("visibilitychange", onHide);
+    window.location.href = deep;
+    setTimeout(() => {
+      document.removeEventListener("visibilitychange", onHide);
+      if (left || document.visibilityState === "hidden") return;
+      try { (window.top || window).location.assign(path); }
+      catch (e) { window.location.assign(path); }
+    }, 800);
+    return;
+  }
+  try { (window.top || window).location.assign(path); }
+  catch (e) { window.location.assign(path); }
+}
 $("d-reboot").onclick = () => sendCmd({ cmd: "reboot" });
 $("d-set-bright").onclick = () => sendCmd({ cmd: "set", key: "brightness", value: Number($("d-bright").value) });
 $("d-ota").onclick = async () => {
