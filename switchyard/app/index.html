@@ -230,6 +230,9 @@
         <input type="text" id="d-fw-version" placeholder="版本号，如 0.2.0" style="width:150px">
         <button class="primary" id="d-fw-upload">固件下发</button>
       </div>
+      <div class="row" style="margin-top:8px">
+        <span class="status" id="d-fw-uploaded">已上传: -</span>
+      </div>
     </div>
 
     <div class="panel hidden" id="d-layout-panel">
@@ -1551,10 +1554,22 @@ $("q").addEventListener("input", () => {
 });
 
 function renderUpdateState() {
-  /* OTA 面板只显示设备当前固件版本；上传/下发的进度走操作区的状态行 */
+  /* OTA 面板：设备当前版本 + 已上传固件（上传新的会覆盖这一条）。
+     上传/下发的即时进度仍写在操作区的状态行里。 */
   const d = devices.find((x) => x.id === currentDevice);
   const el = $("d-ver-device");
   if (el) el.textContent = "设备版本: " + ((d && d.fw) || "-");
+  const up = $("d-fw-uploaded");
+  if (up) {
+    if (!uploadedFw) {
+      up.textContent = "已上传: 无";
+      up.className = "status";
+    } else {
+      const kb = Math.round((uploadedFw.size || 0) / 1024);
+      up.textContent = "已上传: v" + uploadedFw.version + (kb ? " · " + kb + " KB" : "");
+      up.className = "status ok";
+    }
+  }
 }
 
 async function loadDeviceFirmware(deviceId) {
