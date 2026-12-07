@@ -211,7 +211,6 @@
         <button id="d-layout">编辑本设备布局</button>
         <button id="d-forget" class="danger">删除设备</button>
         <button id="d-reboot">重启设备</button>
-        <button id="d-ota" class="primary">下发 OTA</button>
         <span class="status" id="d-action-status"></span>
       </div>
       <div class="actions">
@@ -219,32 +218,18 @@
         <input type="number" id="d-bright" min="10" max="100" value="80" style="width:90px">
         <button id="d-set-bright">发送</button>
       </div>
-      <p class="hint">
-        下发 OTA 用的是本页上传的固件（版本号 + 公开地址）。设备收到
-        <code>cmd:ota</code> 后自己下载、写另一个槽、重启；断电不影响当前固件。
-      </p>
     </div>
 
     <div class="panel hidden" id="d-fw-panel">
       <div class="row">
-        <strong style="font-size:14px">本设备固件</strong>
-        <span class="status" id="d-fw-info">读取中…</span>
-      </div>
-      <div class="row" style="margin-top:10px">
-        <span class="status" id="d-ver-device">设备固件: -</span>
-        <span class="status" id="d-ver-upload">已上传: -</span>
-        <span class="status" id="d-ver-state"></span>
-        <button id="d-check">检查更新</button>
+        <strong style="font-size:14px">OTA</strong>
+        <span class="status" id="d-ver-device">设备版本: -</span>
       </div>
       <div class="row" style="margin-top:10px">
         <input type="file" id="d-fw-file" accept=".bin" style="font-size:12px">
         <input type="text" id="d-fw-version" placeholder="版本号，如 0.2.0" style="width:150px">
-        <button class="primary" id="d-fw-upload">上传到本设备</button>
+        <button class="primary" id="d-fw-upload">固件下发</button>
       </div>
-      <p class="hint">
-        文件存到 <code>/config/www/switchyard/&lt;设备&gt;/firmware.bin</code>，
-        设备用 <code>&lt;public_url&gt;/local/switchyard/&lt;设备&gt;/firmware.bin</code> 下载。
-      </p>
     </div>
 
     <div class="panel hidden" id="d-layout-panel">
@@ -664,7 +649,6 @@ function renderDetail() {
     if ($("d-log-status")) { $("d-log-status").textContent = ""; $("d-log-status").className = "status"; }
     if ($("d-bg-status")) { $("d-bg-status").textContent = ""; $("d-bg-status").className = "status"; }
     if ($("d-bg-list")) $("d-bg-list").innerHTML = "";
-    if ($("d-fw-info")) $("d-fw-info").textContent = "读取中…";
     // 固件记录必须跟着设备走：不支持 OTA 的设备不会去拉 firmware，
     // 不在这里清掉就会把上一台设备的"已上传/可升级"带过来
     uploadedFw = null;
@@ -723,7 +707,6 @@ function renderDetail() {
   currentCaps = d.caps || [];
   const has = (c) => currentCaps.indexOf(c) >= 0;
   $("d-reboot").classList.toggle("hidden", !has("reboot"));
-  $("d-ota").classList.toggle("hidden", !has("ota"));
   $("d-layout").classList.toggle("hidden", !has("layout"));
   $("d-bright").classList.toggle("hidden", !has("brightness"));
   $("d-set-bright").classList.toggle("hidden", !has("brightness"));
@@ -1391,22 +1374,6 @@ function openInHomeAssistant(path) {
 }
 $("d-reboot").onclick = () => sendCmd({ cmd: "reboot" });
 $("d-set-bright").onclick = () => sendCmd({ cmd: "set", key: "brightness", value: Number($("d-bright").value) });
-$("d-ota").onclick = async () => {
-  const st = $("d-action-status");
-  const resp = await fetch("api/devices/" + encodeURIComponent(currentDevice) + "/firmware");
-  const data = await resp.json();
-  if (!data.ok || !data.firmware) {
-    st.textContent = "先在本页「本设备固件」里上传固件";
-    st.className = "status err";
-    return;
-  }
-  if (!data.firmware_url) {
-    st.textContent = "加载项需要配置 public_url（设备用它下载固件）";
-    st.className = "status err";
-    return;
-  }
-  sendCmd({ cmd: "ota", url: data.firmware_url, version: data.firmware.version });
-};
 
 function setLayoutStatus(text, kind) {
   const el = $("layout-status");
@@ -1584,84 +1551,62 @@ $("q").addEventListener("input", () => {
 });
 
 function renderUpdateState() {
+  /* OTA 面板只显示设备当前固件版本；上传/下发的进度走操作区的状态行 */
   const d = devices.find((x) => x.id === currentDevice);
-  const devFw = d && d.fw;
-  const upFw = uploadedFw && uploadedFw.version;
-  $("d-ver-device").textContent = "设备版本: " + (devFw || "-");
-  $("d-ver-upload").textContent = "已上传: " + (upFw || "-");
-  const st = $("d-ver-state");
-  if (!upFw) {
-    st.textContent = "未上传固件";
-    st.className = "status";
-  } else if (!devFw) {
-    st.textContent = "设备未上报版本";
-    st.className = "status err";
-  } else if (devFw === upFw) {
-    st.textContent = "已是最新";
-    st.className = "status ok";
-  } else {
-    st.textContent = "可升级 → " + upFw;
-    st.className = "status err";
-  }
+  const el = $("d-ver-device");
+  if (el) el.textContent = "设备版本: " + ((d && d.fw) || "-");
 }
 
 async function loadDeviceFirmware(deviceId) {
-  const el = $("d-fw-info");
-  if (!el) return;
-  // 先清掉上一台设备的记录：这个全局变量必须跟着当前设备走，
-  // 否则切到没传过固件的设备时，"已上传/可升级"还是上一台的值
+  // 只用来记住"这台设备上传过什么固件"，界面不再展示上传侧信息
   uploadedFw = null;
-  renderUpdateState();
   try {
     const resp = await fetch("api/devices/" + encodeURIComponent(deviceId) + "/firmware");
     const data = await resp.json();
-    if (!data.ok) { el.textContent = "读取失败"; return; }
     if (currentDevice !== deviceId) return;   // 请求期间已切走，丢弃结果
-    if (!data.firmware) { el.textContent = "这台设备还没上传固件"; return; }
-    const fw = data.firmware;
-    uploadedFw = fw;
-    el.textContent = "已存 v" + fw.version + " · " + Math.round(fw.size / 1024) + " KB";
+    if (data.ok && data.firmware) uploadedFw = data.firmware;
     renderUpdateState();
   } catch (e) {
-    el.textContent = "读取失败: " + e;
+    // 静默：OTA 面板不回显读取错误
   }
 }
 
-$("d-check").onclick = async () => {
-  const st = $("d-ver-state");
-  st.textContent = "询问设备中…";
-  st.className = "status";
-  await sendCmd({ cmd: "state" });          // 让设备立刻上报 state/meta
-  await new Promise((r) => setTimeout(r, 1200));
-  await loadDevices(true);                   // 拉最新状态
-  await loadDeviceFirmware(currentDevice);
-  renderUpdateState();
-};
 
 $("d-fw-upload").onclick = async () => {
+  /* 选文件 + 填版本号 + 点「固件下发」= 上传到 www 并立刻通知设备 OTA。
+     进度和结果写在操作区的状态行，OTA 面板只保留必要的输入控件。 */
   if (!currentDevice) return;
   const input = $("d-fw-file");
   const version = $("d-fw-version").value.trim();
-  const el = $("d-fw-info");
-  if (!input.files || !input.files.length) { el.textContent = "先选一个 .bin 文件"; return; }
-  if (!version) { el.textContent = "填一个版本号，例如 0.2.0"; return; }
+  const st = $("d-action-status");
+  const say = (text, kind) => {
+    if (!st) return;
+    st.textContent = text;
+    st.className = "status" + (kind ? " " + kind : "");
+  };
+  if (!input.files || !input.files.length) { say("先选一个 .bin 文件", "err"); return; }
+  if (!version) { say("填一个版本号，例如 0.2.0", "err"); return; }
   const file = input.files[0];
-  el.textContent = "上传中… " + Math.round(file.size / 1024) + " KB";
+  const id = currentDevice;
+  say("上传中… " + Math.round(file.size / 1024) + " KB");
   try {
     const resp = await fetch(
-      "api/devices/" + encodeURIComponent(currentDevice) + "/firmware?version=" + encodeURIComponent(version),
+      "api/devices/" + encodeURIComponent(id) + "/firmware?version=" + encodeURIComponent(version),
       { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file }
     );
     const data = await resp.json();
-    if (data.ok) {
-      uploadedFw = data.firmware;
-      el.textContent = "已存 v" + data.firmware.version + " · " + Math.round(data.firmware.size / 1024) + " KB";
-      renderUpdateState();
-    } else {
-      el.textContent = "失败: " + data.error;
+    if (!data.ok) { say("上传失败: " + data.error, "err"); return; }
+    uploadedFw = data.firmware;
+    renderUpdateState();
+    const fr = await fetch("api/devices/" + encodeURIComponent(id) + "/firmware");
+    const fd = await fr.json();
+    if (!fd.ok || !fd.firmware_url) {
+      say("已上传，但加载项没配 public_url，设备下载不到固件", "err");
+      return;
     }
+    await sendCmd({ cmd: "ota", url: fd.firmware_url, version: data.firmware.version });
   } catch (e) {
-    el.textContent = "失败: " + e;
+    say("失败: " + e, "err");
   }
 };
 
